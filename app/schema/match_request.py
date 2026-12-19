@@ -11,6 +11,14 @@ from dataclasses import dataclass
 from typing import Any
 
 
+def _truthy(raw: Any) -> bool:
+    """Plex sends booleans as 1/0 integers (sometimes strings); a bare
+    ``bool("0")`` would read "0" as true."""
+    if isinstance(raw, str):
+        return raw.strip().lower() in ("1", "true")
+    return bool(raw)
+
+
 @dataclass
 class MatchRequest:
     """A parsed match request. ``title``/``year``/``guid``/``manual`` cover
@@ -36,9 +44,12 @@ class MatchRequest:
     includeChildren: bool = False
     # Optional SeasonType id - see app/schema/plex.py's SeasonType notes.
     episodeOrder: str | None = None
+    # Optional: explicit/adult results are left out unless this is 1 (see
+    # SourceMetadata.is_adult).
+    includeAdult: bool = False
 
     @classmethod
-    def from_dict(cls, body: dict[str, Any]) -> "MatchRequest":
+    def from_dict(cls, body: dict[str, Any]) -> MatchRequest:
         """Never raises on a malformed body - missing or unparseable
         fields fall back to this class's own defaults."""
 
@@ -63,13 +74,14 @@ class MatchRequest:
             title=title if title else None,
             year=_int_or_none(body.get("year")),
             guid=guid if guid else None,
-            manual=bool(body.get("manual")),
+            manual=_truthy(body.get("manual")),
             parentTitle=parent_title if parent_title else None,
             grandparentTitle=grandparent_title if grandparent_title else None,
             index=_int_or_none(body.get("index")),
             parentIndex=_int_or_none(body.get("parentIndex")),
             originallyAvailableAt=originally_available_at if originally_available_at else None,
             filename=filename if filename else None,
-            includeChildren=bool(body.get("includeChildren")),
+            includeChildren=_truthy(body.get("includeChildren")),
             episodeOrder=episode_order if episode_order else None,
+            includeAdult=_truthy(body.get("includeAdult")),
         )

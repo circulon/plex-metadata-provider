@@ -13,8 +13,8 @@ MINIMUM_MANUAL_SCORE is returned, for a person to choose from.
 
 Routing to a source category
 ------------------------------
-``match_request.type`` maps to a source category (movie/show/season/
-episode/artist) via ``constants.match_type_to_source_category()``. A type
+``match_request.type`` maps to a source category (see
+``constants.SOURCE_TYPES``) via ``constants.match_type_to_source_category()``. A type
 that isn't recognized, or maps to a category with no enabled sources,
 raises ``UnsupportedMatchType`` (400) before any search runs.
 
@@ -33,28 +33,31 @@ https://developer.plex.tv/pms/#section/API-Info/Metadata-Providers
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import re
-from dataclasses import dataclass
 from typing import Any
 
 from app.client.base import SourceMetadata, SourceUnavailableError
-from app.helper.config import Config
+from app.helper.config_base import BaseConfig
 from app.helper.constants import SOURCE_CATEGORY_MATCH_TYPES, SourceType, match_type_to_source_category
+from app.helper.mapper import Mapper
 from app.schema.match_request import MatchRequest
 from app.schema.plex import MetadataType
 from app.service.search import SearchService
-from app.helper.mapper import Mapper
 from app.util.scoring import rank_titles
 from app.util.text_utils import strip_diacritics
 
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(frozen=True)
 class MatchThresholds:
-    exact_ignore_score: int = Config.MINIMUM_EXACT_SCORE
-    manual_ignore_score: int = Config.MINIMUM_MANUAL_SCORE
+    """Minimum scores (0-100) - see MINIMUM_EXACT_SCORE /
+    MINIMUM_MANUAL_SCORE in app/helper/config_base.py."""
+
+    exact_minimum: int = BaseConfig.MINIMUM_EXACT_SCORE
+    manual_minimum: int = BaseConfig.MINIMUM_MANUAL_SCORE
 
 
 class MatchService:
@@ -108,7 +111,9 @@ class MatchService:
         if not query_title:
             return self._container([], offset=0, total_size=0)
 
-        scored = self._search_and_score(search, query_title, match_request.manual)
+        scored = self._search_and_score(
+            search, query_title, match_request.manual, match_request.includeAdult
+        )
         if not scored:
             return self._container([], offset=0, total_size=0)
 
@@ -157,21 +162,16 @@ class MatchService:
         """Maps the request's numeric ``type`` to the enabled SearchService
         for its source category, or raises UnsupportedMatchType."""
         category = match_type_to_source_category(match_type)
-        if category is None:
-            supported = ", ".join(
-                f"{value} ({key})" for key, value in SOURCE_CATEGORY_MATCH_TYPES.items()
+        search = self.search_by_category.get(category) if category is not None else None
+        if search is None or not search.clients:
+            enabled = ", ".join(
+                f"{SOURCE_CATEGORY_MATCH_TYPES[c]} ({c})"
+                for c, s in self.search_by_category.items()
+                if s.clients
             )
             raise UnsupportedMatchType(
                 f"Unsupported metadata type: {match_type!r}. "
-                f"supported types: {supported}"
-            )
-
-        search = self.search_by_category.get(category)
-        if search is None or not search.clients:
-            raise UnsupportedMatchType(
-                f"Metadata type {match_type!r} maps to the {category!r} source category, "
-                f"which has no enabled sources - check ENABLE_{category.upper()}_SOURCES / "
-                f"{category.upper()}_SOURCES."
+                f"This provider serves: {enabled or 'nothing (no categories enabled)'}"
             )
         return search
 
@@ -188,16 +188,16 @@ class MatchService:
         return self.mapper.map_full_entry(entry)
 
     def _search_and_score(
-        self, search: SearchService, title: str, manual: bool = False
+        self, search: SearchService, title: str, manual: bool = False, include_adult: bool = False
     ) -> list[tuple[SourceMetadata, int]]:
         """Try each enabled source in the resolved category, in order,
         scoring its results; return the first source's scored results that
         clear the threshold."""
         query = strip_diacritics(title) or title
 
-        ignore_threshold = self.thresholds.exact_ignore_score
+        ignore_threshold = self.thresholds.exact_minimum
         if manual:
-            ignore_threshold = self.thresholds.manual_ignore_score
+            ignore_threshold = self.thresholds.manual_minimum
 
         clients = search.clients
         for index, client in enumerate(clients):
@@ -212,6 +212,8 @@ class MatchService:
                 )
                 continue
 
+            if not include_adult:
+                results = [entry for entry in results if not entry.is_adult]
             scored = self._score_candidates(results, title, ignore_threshold)
             if scored:
                 return scored

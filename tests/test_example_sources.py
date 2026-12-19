@@ -102,3 +102,22 @@ def test_movie_type_request_does_not_hit_show_source():
     assert resp.status_code == 200
     assert movie_route.called
     assert not show_route.called
+
+
+def test_provider_advertises_movie_and_show():
+    # TestConfig enables movie(1) and show(2); everything else is off.
+    types = {t["type"] for t in _client().get("/").get_json()["MediaProvider"]["Types"]}
+    assert types == {1, 2}
+
+
+def test_enabling_music_advertises_it_with_a_warning(caplog):
+    import logging
+
+    class WithArtists(TestConfig):
+        ENABLE_ARTIST_SOURCES = True
+
+    with caplog.at_level(logging.WARNING):
+        app = create_app(WithArtists)
+    types = {t["type"] for t in app.test_client().get("/").get_json()["MediaProvider"]["Types"]}
+    assert types == {1, 2, 8}
+    assert "doesn't document support" in caplog.text

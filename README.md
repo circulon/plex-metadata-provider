@@ -271,11 +271,22 @@ order (movie, show, season, episode, music — see
 `app/routes.py`'s `_get_combined_search_service`). If two sources' ids
 collide, the first category in that order wins.
 
+## Plex spec notes
+
+- `PROVIDER_IDENTIFIER` must start with `tv.plex.agents.custom.` and use only
+  ASCII letters, digits and periods after it; the app refuses to start otherwise.
+- Plex recommends one parent type per provider (movies *or* TV), since
+  providers can only be combined with others supporting the same types. If
+  you enable TV, enable show, season and episode together.
+- Adult content: a source sets `is_adult` on its results. They are left out of
+  matches unless the request sends `includeAdult: 1`.
+
 ## Testing
 
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest
+ruff check .
 ```
 
 Tests run against `TestConfig` (`app/helper/config.py`), which pins every

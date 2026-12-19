@@ -34,8 +34,8 @@ class MetadataType(StrEnum):
     SHOW = "show"
     SEASON = "season"
     EPISODE = "episode"
-    # Not part of Plex's documented custom-provider type set today - see
-    # app/client/source/artist/example_artist.py.
+    # Not part of Plex's documented custom-provider type set today - kept
+    # as forward-looking scaffolding (see PLEX_DOCUMENTED_MATCH_TYPES).
     ARTIST = "artist"
     ALBUM = "album"
     TRACK = "track"

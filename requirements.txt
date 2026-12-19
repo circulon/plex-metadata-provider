@@ -1,5 +1,5 @@
 Flask~=3.1
-gunicorn~=26.1
-httpx~=0.28
-rapidfuzz~=3.14
+gunicorn~=27.0
+httpx~=0.29
+rapidfuzz~=4.0
 python-dotenv~=1.2

@@ -1,25 +1,22 @@
 """
-Plex Metadata Provider Template
-===============================
-
-Flask skeleton implementing Plex's Custom Metadata Provider HTTP contract
-(https://developer.plex.tv/pms/#section/API-Info/Metadata-Providers) for
-movies, TV shows, and music. See README.md for the architecture and how to
-add a metadata source.
+Application factory for a Plex Custom Metadata Provider
+(https://developer.plex.tv/pms/#section/API-Info/Metadata-Providers).
+Provider-specific settings live in app/helper/config.py and sources under
+app/client/source/; see README.md.
 """
 import logging
 
 from flask import Flask
 
-from app.helper.config import Config, validate_source_categories
+from app.client.registry import source_setting_defaults
+from app.helper.config import Config
+from app.helper.config_base import load_config
 
 
 def create_app(config_object: type[Config] = Config) -> Flask:
     """Application factory."""
-    validate_source_categories(config_object)
-
     app = Flask(__name__)
-    app.config.from_object(config_object)
+    load_config(app.config, config_object, source_setting_defaults())
 
     logging.basicConfig(
         level=app.config["LOG_LEVEL"],
@@ -33,14 +30,22 @@ def create_app(config_object: type[Config] = Config) -> Flask:
         from flask import request
 
         logger.info("Incoming Request: %s %s", request.method, request.path)
-        if request.method == 'GET':
-            logger.debug(f"Request params {request.args.to_dict()}")
-        elif request.method in ['POST', 'PUT']:
-            if request.is_json:
-                body_data = request.get_json()
-            else:
-                body_data = request.form.to_dict()
-            logger.debug(f"Request body {body_data}")
+        if not logger.isEnabledFor(logging.DEBUG):
+            return
+        if request.method == "GET":
+            logger.debug("Request params %s", request.args.to_dict())
+        elif request.method in ("POST", "PUT"):
+            # silent=True: a malformed body is the route's problem to report
+            # (as a 400), not the logger's.
+            body_data = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+            logger.debug("Request body %s", body_data)
+
+    # Build every source client and service once, up front, so a bad
+    # config fails here rather than on the first request. See
+    # app/services.py.
+    from .services import init_services
+
+    init_services(app)
 
     from .routes import bp as routes_bp
 

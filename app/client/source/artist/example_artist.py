@@ -13,8 +13,8 @@ request/second sustained.
 """
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
+import logging
 from typing import Any
 
 import httpx
@@ -59,7 +59,7 @@ class ExampleArtist:
         payload = self._get("/artist", params={"query": query, "fmt": "json"})
         artists = payload.get("artists") if isinstance(payload, dict) else None
         if artists is None:
-            raise ExampleMusicError("Unexpected /artist response shape: missing 'artists' array")
+            raise ExampleArtistError("Unexpected /artist response shape: missing 'artists' array")
 
         matches = [a for a in artists if int(a.get("score", 0)) >= ignore_score]
         return [self._to_normalized(a) for a in matches[skip:]]
@@ -90,10 +90,10 @@ class ExampleArtist:
             )
         except httpx.RequestError as exc:
             logger.error("Request to %s failed: %s", url, exc, exc_info=True)
-            raise ExampleMusicError(f"Failed to reach MusicBrainz at {url}: {exc}") from exc
+            raise ExampleArtistError(f"Failed to reach MusicBrainz at {url}: {exc}") from exc
 
         if resp.status_code == 404:
-            raise ExampleMusicError(f"{url} returned 404")
+            raise ExampleArtistError(f"{url} returned 404")
 
         try:
             resp.raise_for_status()

@@ -221,7 +221,7 @@ def test_match_include_children_embeds_children_for_show():
     match_service = MatchService(
         search_by_category={"show": search},
         mapper=mapper,
-        thresholds=MatchThresholds(exact_ignore_score=50, manual_ignore_score=30),
+        thresholds=MatchThresholds(exact_minimum=50, manual_minimum=30),
         children_search=search,
     )
 
@@ -235,7 +235,7 @@ def test_match_without_include_children_has_no_children_key():
     match_service = MatchService(
         search_by_category={"show": search},
         mapper=mapper,
-        thresholds=MatchThresholds(exact_ignore_score=50, manual_ignore_score=30),
+        thresholds=MatchThresholds(exact_minimum=50, manual_minimum=30),
         children_search=search,
     )
 

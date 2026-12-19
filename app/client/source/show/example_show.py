@@ -14,13 +14,13 @@ the top-level fields on a show.
 """
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
+import logging
 from typing import Any
 
 import httpx
 
-from app.client.base import ImageEntry, SourceMetadata, RatingEntry, SourceUnavailableError
+from app.client.base import ImageEntry, RatingEntry, SourceMetadata, SourceUnavailableError
 from app.schema.plex import MetadataType
 
 logger = logging.getLogger(__name__)
@@ -136,7 +136,9 @@ class ExampleShow:
 
         rating = (show.get("rating") or {}).get("average")
         if rating is not None:
-            entry.ratings = [RatingEntry(image="themoviedb://image.rating", type="audience", value=round(float(rating), 1))]
+            entry.ratings = [
+                RatingEntry(image="themoviedb://image.rating", type="audience", value=round(float(rating), 1))
+            ]
 
         externals = show.get("externals") or {}
         if externals.get("imdb"):

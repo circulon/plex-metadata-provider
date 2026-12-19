@@ -10,9 +10,9 @@ from __future__ import annotations
 from typing import Any
 
 from app.client.base import SourceMetadata
+from app.helper.mapper import Mapper
 from app.schema.plex import MetadataType
 from app.service.search import SearchService
-from app.helper.mapper import Mapper
 
 
 class NotFoundError(Exception):

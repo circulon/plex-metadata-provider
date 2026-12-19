@@ -12,8 +12,8 @@ so this source fetches it and filters/scores it locally using
 """
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
+import logging
 from typing import Any
 
 import httpx
@@ -142,7 +142,9 @@ class ExampleMovie:
         rt_score = film.get("rt_score")
         if rt_score and str(rt_score).isdigit():
             entry.ratings = [
-                RatingEntry(image="rottentomatoes://image.rating.ripe", type="critic", value=round(int(rt_score) / 10, 1))
+                RatingEntry(
+                    image="rottentomatoes://image.rating.ripe", type="critic", value=round(int(rt_score) / 10, 1)
+                )
             ]
 
         return entry

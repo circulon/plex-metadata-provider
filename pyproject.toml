@@ -7,7 +7,31 @@ requires-python = ">=3.11"
 [tool.docker]
 image = "<username>/<image-name>"
 # Docker Hub truncates short descriptions at 100 characters
-short_description = "A Plex-compatible Metadata Provider for FanEdit Movies"
+short_description = "A Plex-compatible Custom Metadata Provider"
+# Image architectures (comma-separated). Every dependency must have a
+# pre-built wheel for each one - see README "Docker images".
+platforms = "linux/amd64,linux/arm64"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+]
+
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+combine-as-imports = true
+forced-separate = ["tests"]
