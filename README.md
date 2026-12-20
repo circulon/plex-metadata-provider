@@ -1,31 +1,48 @@
-# Plex Metadata Provider Template
+# A Plex Metadata Provider Template
 
-A baseline template for building Plex ["Custom Metadata
-Providers"](https://developer.plex.tv/pms/#section/API-Info/Metadata-Providers)
-— movies, TV shows, and (as forward-looking scaffolding) music. Adding a
+A baseline template for building (or transitioning legacy Python Agents) to Plex ["Custom Metadata
+Providers"](https://developer.plex.tv/pms/#section/API-Info/Metadata-Providers)  
+- Supports Movies, TV shows, and (as forward-looking scaffolding) Music. 
+- Adding a
 new metadata source is a matter of dropping in one or more 'source' files and updating a
-couple of env vars.
+couple of config & env vars.
 
 Based on the HTTP contract documented by Plex's own example provider
 (https://github.com/plexinc/tmdb-example-provider) and
 https://developer.plex.tv/pms/#section/API-Info/Metadata-Providers.
 
-This README is for the **developer** building a provider from the template. `README-template.md` is the
-baseline README for the **end users** who run your finished provider - see [Quick start](#quick-start).
+This README is for the **developer** building a provider from this template. `README-template.md` is the
+baseline README for the **end users** who run your finished provider which will replace this one - see [Quick start](#quick-start).
 
 ## Contents
 
-- [Features](#features) · [Endpoints](#endpoints) · [Quick start](#quick-start)
-- [Replace these placeholders](#replace-these-placeholders) · [Test the provider](#test-the-provider)
-- [Publishing the image](#publishing-the-image) · [App Architecture](#app-architecture)
-- [Adding a source](#adding-a-source) · [Enabling sources](#enabling-sources) · [Source settings](#source-settings)
-- [Routing a match request](#routing-a-match-request) · [Music support](#music-support) · [Children](#children-children-grandchildren-includechildren)
-- [Shared ratingKey namespace](#shared-ratingkey-namespace) · [Plex spec notes](#plex-spec-notes) · [Testing](#testing)
+- [Features](#features)
+- [Handled Endpoints (requests from Plex & other)](#handled-endpoints-requests-from-plex--other)
+- **Getting started**
+  - [Quick start](#quick-start)
+  - [Replace these placeholders](#replace-these-placeholders)
+  - [Testing your provider](#testing-your-provider)
+  - [Publishing the image](#publishing-the-image)
+- **Building your provider**
+  - [App Architecture](#app-architecture)
+  - [Adding a source](#adding-a-source)
+  - [Source settings](#source-settings)
+  - [Enabling sources](#enabling-sources)
+  - [Example sources](#example-sources)
+  - [Adding season/episode/album/track support](#adding-seasonepisodealbumtrack-support)
+- **How it works**
+  - [Routing a match request](#routing-a-match-request)
+  - [Children (`/children`, `/grandchildren`, `includeChildren`)](#children-children-grandchildren-includechildren)
+  - [Shared ratingKey namespace](#shared-ratingkey-namespace)
+  - [Music support](#music-support)
+  - [Plex spec notes](#plex-spec-notes)
+- **Reference**
+  - [Configuration reference](#configuration-reference)
 
 ## Features
 
-- Easy adding of multiple types and their sources 
-- Easy toggling of source type availability
+- Easy adding of multiple (media) types and their sources 
+- Easy setting of source type availability
 - Auto registration of sources
 - github workflow which uses `pyproject.toml` as the source of truth
   - only build and push new images on project version change
@@ -35,10 +52,10 @@ baseline README for the **end users** who run your finished provider - see [Quic
 - `docker-compose.yml` for building and testing images
 - `README-template.md` as a starting point for your providers README
 
-## Endpoints
+## Handled Endpoints (requests from Plex & other)
 ```
 GET  /                                      -> Provider definition
-GET  /metadata/<ratingKey>                  -> Metadata feature
+GET  /metadata/<ratingKey>                  -> Item Metadata 
                                                       (?includeChildren=1, ?episodeOrder=)
 GET  /metadata/<ratingKey>/children         -> Direct children (Seasons of a Show,
                                                       Episodes of a Season). TV Shows/Seasons
@@ -76,12 +93,10 @@ GET  /health                                -> Liveness check
 3. Update the pyproject.toml
    1. update the `project` and `tool.docker` sections (see [Replace these placeholders](#replace-these-placeholders))
 4. Update the provider Identity in `app/helper/config.py`
-   1. `PROVIDER_IDENTIFIER` - a unique identity string
+   1. `PROVIDER_IDENTIFIER` - a unique identity string; it must follow Plex's required format, see [Plex spec notes](#plex-spec-notes)
    2. `PROVIDER_TITLE` - Title displayed in the Plex interface
-   3. `PROVIDER_USER_AGENT_NAME` - name used in the user agent sent to upstream APIs/websites (`<name>/<major>.<minor>`, version from `pyproject.toml`)
+   3. `PROVIDER_USER_AGENT_NAME` - internal name used in the user agent sent to upstream APIs/websites (`<name>/<major>.<minor>`, version from `pyproject.toml`)
 
-   These three are developer-only: an env var of the same name is ignored with a warning, so end users can't change
-   your provider's identity (which would break matches already stored in Plex).
 5. Enable/disable which types the provider is supporting in `app/helper/config.py`
    1. For each enabled type add the default source names in preferred search order (end users can override the order with `<TYPE>_SOURCES` env vars - see [Enabling sources](#enabling-sources))
 6. Add the sources for each type in `app/client/source/<type>/<source_name.py>`
@@ -91,7 +106,8 @@ GET  /health                                -> Liveness check
 8. Move this README aside and put the template in its place for distribution
    1. `mv README.md README-dev.md`
    2. `mv README-template.md README.md`
-9. Publish the image - see [Publishing the image](#publishing-the-image)
+9. Test it locally and as a standalone container - see [Testing your provider](#testing-your-provider)
+10. Publish the image - see [Publishing the image](#publishing-the-image)
 
 ## Replace these placeholders
 
@@ -107,15 +123,75 @@ Things copied from the template that still carry its identity. Check each before
       `.idea`; untrack them in your copy (`git rm -r --cached .idea`)
 - [ ] `app/client/source/*/example_*.py`: remove the example sources you don't use (and their tests)
 
-## Test the provider
+## Testing your provider
+
+Test in three steps, each closer to how end users will run it: the automated tests, `run.py` locally, then the
+image built locally and run as a standalone container.
+
+### 1. Automated tests
+
 ```bash
-cp .env.example .env
-python run.py
-curl localhost:32900/
+python -m pytest
+ruff check .
 ```
 
-With `DEBUG=true`, `python run.py` listens on `127.0.0.1` only (Werkzeug's debugger runs code for anyone who can
-reach it); otherwise it listens on `0.0.0.0`.
+(or `uv run pytest` / `uv run ruff check .` - see [Quick start](#quick-start)). The tests mock upstream HTTP, so they
+need no network. They run against `TestConfig` (`app/helper/config.py`), which skips env-var overrides (so a local
+`.env` can't change results), turns debug on and also enables the show category.
+
+### 2. Run locally with `run.py`
+
+```bash
+cp .env.example .env      # if you haven't already
+python run.py
+```
+
+In another terminal:
+
+```bash
+curl localhost:32900/                 # provider definition: identifier, title, enabled types
+curl localhost:32900/health           # {"status":"ok"}
+curl -X POST localhost:32900/matches -H 'Content-Type: application/json' \
+     -d '{"type": 1, "title": "Castle in the Sky"}'     # type 1 = movie, 2 = show
+```
+
+`run.py` uses Flask's development server and reads `PORT`, `DEBUG` and the other settings from `.env`. With
+`DEBUG=true` it listens on `127.0.0.1` only (Werkzeug's debugger runs code for anyone who can reach it); otherwise it
+listens on `0.0.0.0`. It does not use `WORKERS`/`THREADS` - to try the gunicorn setup the image uses, run
+`gunicorn wsgi:app` (Linux/macOS).
+
+### 3. Build the image and run it as a standalone container
+
+This is the same image the workflow publishes, so it catches problems `run.py` can't: missing files in the image
+(the `Dockerfile` copies only what it lists), dependencies without wheels, the non-root user, the port mapping and the
+healthcheck. The `.env` file is **not** copied into the image (`.dockerignore`), so pass settings explicitly.
+
+With the included compose file (builds `metadata-provider:latest`; rename it first, see
+[Replace these placeholders](#replace-these-placeholders)):
+
+```bash
+docker compose up -d --build
+docker compose logs -f
+```
+
+Or with plain Docker:
+
+```bash
+docker build -t my-provider .
+docker run --rm -p 32900:32900 --name my-provider my-provider
+# to change settings: add  -e LOG_LEVEL=DEBUG -e MOVIE_SOURCES=example_movie  (or --env-file .env)
+```
+
+Then check it the same way as above (`curl localhost:32900/health`, the `/matches` request), and:
+
+```bash
+docker ps                       # STATUS shows (healthy) once the healthcheck passes
+docker logs my-provider         # startup errors (e.g. a ConfigError) appear here
+```
+
+A bad setting makes the container exit at startup with a `ConfigError` naming the variable, so check
+`docker logs` if it keeps restarting. Finally add the provider to a Plex server as described in your
+`README-template.md` ("Add the provider and agent to Plex") to test a real match end to end.
 
 ## Publishing the image
 
@@ -411,21 +487,13 @@ when calling the upstream.
 ## Plex spec notes
 
 - `PROVIDER_IDENTIFIER` must start with `tv.plex.agents.custom.` and use only
-  ASCII letters, digits and periods after it; the app refuses to start otherwise.
+  ASCII letters, digits and periods (`[a-zA-Z0-9.]`) after it, e.g.
+  `tv.plex.agents.custom.yourname.myprovider`; the app refuses to start otherwise. Keep it unique and avoid
+  generic suffixes like `tmdb` or `tvdb`, since it may sit alongside other providers on a user's server. Plex's
+  definition: [Defining an identifier](https://github.com/plexinc/tmdb-example-provider/blob/main/docs/MediaProvider.md#defining-an-identifier).
 - Plex recommends one parent type per provider (movies *or* TV), since
   providers can only be combined with others supporting the same types. If
   you enable TV, enable show, season and episode together.
 - Adult content: a source sets `is_adult` on its results. They are left out of
   `/matches` results unless the request sends `includeAdult: 1`; `/metadata/<ratingKey>`,
   children, images and extras are not filtered.
-
-## Testing
-
-```bash
-pip install -r requirements-dev.txt
-python -m pytest
-ruff check .
-```
-
-Tests run against `TestConfig` (`app/helper/config.py`), which skips env-var overrides (so a local `.env` can't
-change results), turns debug on and also enables the show category.
