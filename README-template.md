@@ -8,9 +8,18 @@
     <Provider Title>   PROVIDER_TITLE from app/helper/config.py
     <Source Name>      the upstream source(s) the provider reads from
     <media>            movies, TV shows ...
+    <default_source>   the source name(s) from your config.py <CATEGORY>_SOURCES default (Sources table)
+    <SOURCE>_TIMEOUT / <SOURCE>_BASE_URL   example rows in the Sources table: rename to your sources' real
+                       settings (e.g. EXAMPLE_MOVIE_TIMEOUT) and fix their defaults, or delete them
 
-  Delete this comment, and any section that doesn't apply to your provider
-  (e.g. "Matching your media" if the default behaviour is enough).
+  <host_ip> and <server name> are meant for the reader - leave them as they are.
+  Also fill in the visible-instruction placeholders marked with HTML comments below
+  ("What Plex shows", "Options" tables) and delete this comment.
+
+  This file is for END USERS. Developer information (project structure, tests, how to add a
+  source, publishing) belongs in your developer README (the template's README.md, renamed).
+  Delete any section that doesn't apply to your provider (e.g. "Matching your media" if the
+  default behaviour is enough).
 -->
 # <Provider Title>
 
@@ -36,13 +45,12 @@ Based on the template [plex-metadata-provider](https://github.com/circulon/plex-
 - [Matching your media](#matching-your-media)
 - [What Plex shows](#what-plex-shows)
 - [Options](#options)
+  - [Sources](#sources)
   - [Entry content](#entry-content)
   - [Search](#search)
   - [Server and logging](#server-and-logging)
   - [Caching (search and entry)](#caching-search-and-entry)
 - [Troubleshooting](#troubleshooting)
-- [Project structure](#project-structure)
-- [Development](#development)
 - [Changes](#changes)
 
 ## Quickstart
@@ -75,7 +83,8 @@ then start it:
 docker compose up -d
 ```
 
-Add any [option](#options) you want to change under `environment:`.
+Add any [option](#options) you want to change under `environment:`. To make the provider available on a different
+port, change only the left (host) side of the mapping, e.g. `"8080:32900"`, and leave `PORT` alone.
 
 To update to the latest image:
 
@@ -93,7 +102,8 @@ docker run -d \
     <username>/<repo-name>
 ```
 
-Add `-e NAME=value` for each [option](#options) you want to change.
+Add `-e NAME=value` for each [option](#options) you want to change. To make the provider available on a different
+port, change only the left (host) side of the mapping, e.g. `-p 8080:32900`, and leave `PORT` alone.
 
 #### From source
 
@@ -156,7 +166,8 @@ docker compose up -d --build
 curl http://localhost:32900/health
 ```
 
-It should answer `{"status":"ok"}`.
+It should answer `{"status":"ok"}`. The Docker image also checks this itself: `docker ps` shows `healthy` or
+`unhealthy` next to the container.
 
 ### 2. Add the provider and agent to Plex
 
@@ -204,7 +215,7 @@ The provider searches <Source Name> by title, so name each item as it is titled 
 
 ## What Plex shows
 
-Describe how <Source Name>'s fields map to what Plex shows, for example:
+<!-- Describe how <Source Name>'s fields map to what Plex shows, for example, then delete this comment:
 
 | In Plex | From <Source Name> |
 | --- | --- |
@@ -214,6 +225,7 @@ Describe how <Source Name>'s fields map to what Plex shows, for example:
 | Ratings | |
 | Posters | |
 | Summary | |
+-->
 
 ## Options
 
@@ -223,10 +235,30 @@ All options are environment variables. Set them with:
 - Docker Compose: the service's `environment:` section
 - From source: your `.env` file, or the shell environment (which takes priority over `.env`)
 
-Restart the provider after a change. For true/false options, `true`, `1`, `yes` or `on` mean true.
+Restart the provider after a change. Values are checked at startup: an invalid one (for example `PORT=abc`, a score
+above 100, or a misspelt true/false) stops the provider with a `ConfigError` that names the variable - see
+[Troubleshooting](#troubleshooting). True/false options accept `true`, `1`, `yes`, `on`, `y`, `t` and
+`false`, `0`, `no`, `off`, `n`, `f`.
 
-Every setting in `app/helper/config.py` (and each source's own settings) can be set this way.
-Add rows for your provider's own settings to the tables below.
+In Docker, set options with `environment:` (or `env_file:`) rather than mounting a `.env` file into the container.
+<!-- Add rows for your provider's own settings to the tables below. -->
+
+### Sources
+
+Choose which <Source Name> sources are used and the order they are searched in. Results from sources earlier
+in the list are tried first. Use a comma-separated list of source names (lower case, no `.py`); leave a name out to
+stop using that source. Which media types the provider supports can't be changed.
+<!-- One row per media type this provider supports; delete the rest. Defaults come from app/helper/config.py.
+     Add one row per source setting worth changing (<SOURCE>_<FIELD>, e.g. EXAMPLE_MOVIE_TIMEOUT), see the developer README. -->
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MOVIE_SOURCES` | `<default_source>` | Sources used for movies, in search order. Available: `<default_source>` |
+| `<SOURCE>_TIMEOUT` | `10.0` | Seconds to wait for that source's website/API before giving up. Must be above 0 |
+| `<SOURCE>_BASE_URL` | `https://...` | Address of that source's API, only needed if it moves or you use a mirror |
+
+An empty list, or a source name that doesn't exist (e.g. a typo), stops the provider at startup with a `ConfigError`
+naming the variable.
 
 ### Entry content
 
@@ -236,23 +268,23 @@ Add rows for your provider's own settings to the tables below.
 
 ### Search
 
-Thresholds are title match scores from 0 to 100.
+Thresholds are title match scores from 0 to 100. `MINIMUM_EXACT_SCORE` must not be lower than `MINIMUM_MANUAL_SCORE`.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `MINIMUM_EXACT_SCORE` | `85` | Score needed for an automatic match. Nothing is matched if no result, or more than one, reaches it |
-| `MINIMUM_MANUAL_SCORE` | `65` | Score needed to be listed in the **Fix Match** / **Match** dialog |
-| `DEFAULT_PAGE_SIZE` | `20` | Items per page for manual matches, `/children` and `/grandchildren` when Plex sends no paging |
+| `MINIMUM_EXACT_SCORE` | `85` | Score needed for an automatic match (0-100). Nothing is matched if no result, or more than one, reaches it |
+| `MINIMUM_MANUAL_SCORE` | `65` | Score needed to be listed in the **Fix Match** / **Match** dialog (0-100) |
+| `DEFAULT_PAGE_SIZE` | `20` | Items per page for manual matches, `/children` and `/grandchildren` when Plex sends no paging. At least 1 |
 
 ### Server and logging
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `PORT` | `32900` | Port to listen on. In Docker, change the port mapping to match, e.g. `-e PORT=8080 -p 8080:8080` |
-| `WORKERS` | `2` | Worker processes (gunicorn and Docker only). Caches are per worker |
-| `THREADS` | `4` | Request threads per worker (gunicorn and Docker only) |
-| `LOG_LEVEL` | `INFO` | e.g. `DEBUG`, `INFO`, `WARNING` |
-| `DEBUG` | `false` | Flask debug mode, `python run.py` only. Leave off: the debugger lets anyone who can reach it run code |
+| `PORT` | `32900` | Port to listen on inside the container or process (1-65535). In Docker leave it alone and change the host side of the port mapping instead, e.g. `-p 8080:32900` |
+| `WORKERS` | `2` | Worker processes (gunicorn and Docker only). At least 1. Caches are per worker |
+| `THREADS` | `4` | Request threads per worker (gunicorn and Docker only). At least 1 |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. `DEBUG` also logs request details, such as the titles and file names Plex sends |
+| `DEBUG` | `false` | Flask debug mode, `python run.py` only (then it only listens on `127.0.0.1`). Leave off: the debugger lets anyone who can reach it run code |
 
 ### Caching (search and entry)
 
@@ -260,10 +292,10 @@ Results are cached to reduce requests to the upstream source. The caches are per
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `ENTRY_CACHE_TTL_SECONDS` | `60` | Seconds entries are cached for |
-| `ENTRY_CACHE_MAX_SIZE` | `2000` | Number of entries held |
-| `SEARCH_CACHE_TTL_SECONDS` | `60` | Seconds search results are cached for |
-| `SEARCH_CACHE_MAX_SIZE` | `500` | Number of searches held |
+| `ENTRY_CACHE_TTL_SECONDS` | `60` | Seconds entries are cached for. `0` turns this cache off |
+| `ENTRY_CACHE_MAX_SIZE` | `2000` | Number of entries held (at least 1) |
+| `SEARCH_CACHE_TTL_SECONDS` | `60` | Seconds search results are cached for. `0` turns this cache off |
+| `SEARCH_CACHE_MAX_SIZE` | `500` | Number of searches held (at least 1) |
 
 ## Troubleshooting
 
@@ -275,49 +307,8 @@ or the terminal when running from source. Set `LOG_LEVEL=DEBUG` for more detail.
 | Plex can't add the provider | The provider is [running](#check-it-is-running), and the address and port are reachable from PMS |
 | `503` responses | The upstream source is down, erroring or blocking the request. These aren't cached, so try again later |
 | An item isn't matched | See [Matching your media](#matching-your-media). The log lists each result's score |
-| The provider stops at startup with `ConfigError` | A setting has an invalid value (for example a `PROVIDER_IDENTIFIER` without the `tv.plex.agents.custom.` prefix); the message names it |
-
-## Project structure
-
-```
-app/
-  __init__.py          application factory (create_app)
-  routes.py            HTTP endpoints: provider definition, metadata, matches, health
-  services.py          builds the source clients and services once, at startup
-  helper/
-    config.py          YOUR settings: identifier, title, enabled sources
-    config_base.py     defaults and env var handling shared by every provider
-    constants.py       URL prefixes and source categories
-    mapper.py          source entries -> Plex metadata objects
-  client/
-    base.py            SourceClient protocol and SourceMetadata
-    registry.py        finds and builds sources from the config
-    caching.py         TTL cache wrapped around every source
-    source/<category>/ YOUR sources, one module per upstream
-  service/             match, metadata and search logic
-  schema/              Plex and match request types
-  util/                scoring, text and cache helpers
-tests/                 pytest suite (respx mocks upstream HTTP)
-gunicorn.conf.py       server settings (port, workers, threads)
-```
-
-To add a source, create a module under `app/client/source/<category>/` and list it in `app/helper/config.py`.
-Keep your own notes on source specifics here, or link to the template's README for the full architecture guide.
-
-## Development
-
-```sh
-pip install -r requirements-dev.txt
-pytest
-ruff check .
-```
-
-Tests run against `TestConfig` (`app/helper/config.py`), which ignores a local `.env`, and mock upstream HTTP with
-[respx](https://lundberg.github.io/respx/), so they need no network.
-
-The version comes from `pyproject.toml`; bump it there (and add an entry below) for each release. The Docker image is built and
-published by `.github/workflows/docker_hub.yml` (run manually from the Actions tab; uncomment its `push:` trigger to
-publish on every push to `<branch>`).
+| The container keeps restarting, or the provider stops at startup with `ConfigError` | A setting has an invalid value (a number out of range, a misspelt true/false, an unknown source name...). `docker logs <repo-name>` has a "Configuration error" line naming the variable; fix it and restart |
+| `docker ps` shows `unhealthy` | The provider isn't answering on its port: check the log, and that `WORKERS` is at least 1 |
 
 ## Changes
 

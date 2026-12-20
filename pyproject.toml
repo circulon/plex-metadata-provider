@@ -5,11 +5,11 @@ description = "Template for building Plex Custom Metadata Providers (movie/tv/mu
 requires-python = ">=3.11"
 
 [tool.docker]
-image = "<username>/<image-name>"
+image = "<username>/<repo-name>"
 # Docker Hub truncates short descriptions at 100 characters
 short_description = "A Plex-compatible Custom Metadata Provider"
 # Image architectures (comma-separated). Every dependency must have a
-# pre-built wheel for each one - see README "Docker images".
+# pre-built wheel for each one - see README.md "Publishing the image".
 platforms = "linux/amd64,linux/arm64"
 
 [tool.pytest.ini_options]
