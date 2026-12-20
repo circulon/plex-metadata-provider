@@ -117,3 +117,33 @@ def test_get_or_load_propagates_loader_error():
     with pytest.raises(ValueError):
         cache.get_or_load("k", lambda: (_ for _ in ()).throw(ValueError("boom")))
     assert cache.get("k") is None
+
+
+# ----------------------------------------------------------------------
+# Robustness: odd sizes, cleanup after a failing store
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize("maxsize", [0, -1])
+def test_non_positive_maxsize_caches_nothing_but_works(maxsize):
+    cache = TTLCache(maxsize, 60)
+    assert cache.get_or_load("k", lambda: 1) == 1
+    assert len(cache) == 0
+    assert cache.get_or_load("k", lambda: 2) == 2
+
+
+def test_failing_store_does_not_leave_the_key_blocked(monkeypatch):
+    cache = TTLCache(10, 60)
+
+    def broken_store(key, value):
+        raise RuntimeError("store failed")
+
+    monkeypatch.setattr(cache, "_store", broken_store)
+    with pytest.raises(RuntimeError):
+        cache.get_or_load("k", lambda: 1)
+    assert not cache._in_flight
+
+    monkeypatch.undo()
+    result = []
+    t = threading.Thread(target=lambda: result.append(cache.get_or_load("k", lambda: 2)), daemon=True)
+    t.start()
+    t.join(2)
+    assert result == [2]

@@ -29,6 +29,11 @@ class ExampleArtistError(SourceUnavailableError):
     """Raised when MusicBrainz can't be reached or returns bad data."""
 
 
+class ExampleArtistNotFoundError(ExampleArtistError):
+    """The upstream says the item doesn't exist. Only this (not an outage)
+    is turned into "not found" by get_entry()."""
+
+
 @dataclass
 class ExampleArtistConfig:
     base_url: str = "https://musicbrainz.org/ws/2"
@@ -70,7 +75,7 @@ class ExampleArtist:
         ratingKey character rules ([a-zA-Z0-9_-]) with no rewriting needed."""
         try:
             artist = self._get(f"/artist/{rating_key}", params={"fmt": "json", "inc": "tags"})
-        except ExampleArtistError:
+        except ExampleArtistNotFoundError:
             return None
         if not isinstance(artist, dict) or "id" not in artist:
             return None
@@ -92,8 +97,8 @@ class ExampleArtist:
             logger.error("Request to %s failed: %s", url, exc, exc_info=True)
             raise ExampleArtistError(f"Failed to reach MusicBrainz at {url}: {exc}") from exc
 
-        if resp.status_code == 404:
-            raise ExampleArtistError(f"{url} returned 404")
+        if resp.status_code in (400, 404):
+            raise ExampleArtistNotFoundError(f"{url} returned {resp.status_code}")
 
         try:
             resp.raise_for_status()

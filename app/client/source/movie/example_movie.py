@@ -29,6 +29,11 @@ class ExampleMovieError(SourceUnavailableError):
     """Raised when the Ghibli API can't be reached or returns bad data."""
 
 
+class ExampleMovieNotFoundError(ExampleMovieError):
+    """The upstream says the item doesn't exist. Only this (not an outage)
+    is turned into "not found" by get_entry()."""
+
+
 @dataclass
 class ExampleMovieConfig:
     base_url: str = "https://ghibliapi.vercel.app"
@@ -67,7 +72,7 @@ class ExampleMovie:
         """GET /films/{id}, translated to SourceMetadata, or None if not found."""
         try:
             film = self._get(f"/films/{rating_key}")
-        except ExampleMovieError:
+        except ExampleMovieNotFoundError:
             return None
         if not isinstance(film, dict) or "id" not in film:
             return None
@@ -89,7 +94,7 @@ class ExampleMovie:
             raise ExampleMovieError(f"Failed to reach Ghibli API at {url}: {exc}") from exc
 
         if resp.status_code == 404:
-            raise ExampleMovieError(f"{url} returned 404")
+            raise ExampleMovieNotFoundError(f"{url} returned {resp.status_code}")
 
         try:
             resp.raise_for_status()

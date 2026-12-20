@@ -35,15 +35,28 @@ def test_unmentioned_category_is_disabled():
 
 def test_env_overrides_apply_with_type_conversion(monkeypatch):
     monkeypatch.setenv("MINIMUM_EXACT_SCORE", "77")
-    monkeypatch.setenv("ENABLE_MOVIE_SOURCES", "false")
     monkeypatch.setenv("MOVIE_SOURCES", "a, b ,c")
     monkeypatch.setenv("LOG_LEVEL", "debug")
     config = _load(Config)
     assert config["MINIMUM_EXACT_SCORE"] == 77
-    assert config["ENABLE_MOVIE_SOURCES"] is False
     assert config["MOVIE_SOURCES"] == ["a", "b", "c"]
     assert config["LOG_LEVEL"] == "DEBUG"
-    assert config["SOURCE_CATEGORIES"][SourceType.MOVIE].enabled is False
+    assert config["SOURCE_CATEGORIES"][SourceType.MOVIE].sources == ["a", "b", "c"]
+
+
+def test_category_switch_cannot_be_set_by_env(monkeypatch, caplog):
+    monkeypatch.setenv("ENABLE_MOVIE_SOURCES", "false")
+    monkeypatch.setenv("ENABLE_SHOW_SOURCES", "true")
+    config = _load(Config)
+    assert config["SOURCE_CATEGORIES"][SourceType.MOVIE].enabled is Config.ENABLE_MOVIE_SOURCES
+    assert config["SOURCE_CATEGORIES"][SourceType.SHOW].enabled is Config.ENABLE_SHOW_SOURCES
+    assert "ENABLE_MOVIE_SOURCES" in caplog.text
+
+
+def test_sources_env_for_disabled_category_warns(monkeypatch, caplog):
+    monkeypatch.setenv("SEASON_SOURCES", "anything")
+    _load(Config)
+    assert "SEASON_SOURCES" in caplog.text
 
 
 def test_env_overrides_skipped_when_testing(monkeypatch):
@@ -213,3 +226,82 @@ def test_invalid_provider_identifier_is_rejected(identifier):
 
     with pytest.raises(ConfigError, match="PROVIDER_IDENTIFIER"):
         create_app(Bad)
+
+
+# ----------------------------------------------------------------------
+# Validation of end-user values
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("PORT", "0"), ("PORT", "-1"), ("PORT", "70000"),
+        ("WORKERS", "0"), ("THREADS", "0"),
+        ("MINIMUM_EXACT_SCORE", "101"), ("MINIMUM_EXACT_SCORE", "-5"), ("MINIMUM_MANUAL_SCORE", "-1"),
+        ("DEFAULT_PAGE_SIZE", "0"), ("DEFAULT_PAGE_SIZE", "-3"),
+        ("ENTRY_CACHE_MAX_SIZE", "0"), ("SEARCH_CACHE_MAX_SIZE", "-1"),
+        ("ENTRY_CACHE_TTL_SECONDS", "-5"), ("SEARCH_CACHE_TTL_SECONDS", "-1"),
+        ("LOG_LEVEL", "loud"), ("LOG_LEVEL", ""),
+        ("DEBUG", "tru"), ("INCLUDE_EXTRA_IN_SUMMARY", "maybe"),
+    ],
+)
+def test_out_of_range_or_invalid_env_value_fails_at_startup(monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ConfigError, match=name):
+        _load(Config)
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_source_timeout_must_be_positive(monkeypatch, value):
+    defaults = {"EXAMPLE_MOVIE_TIMEOUT": 10.0}
+    monkeypatch.setenv("EXAMPLE_MOVIE_TIMEOUT", value)
+    with pytest.raises(ConfigError, match="EXAMPLE_MOVIE_TIMEOUT"):
+        load_config({}, Config, defaults)
+
+
+def test_exact_score_below_manual_score_fails(monkeypatch):
+    monkeypatch.setenv("MINIMUM_EXACT_SCORE", "50")
+    monkeypatch.setenv("MINIMUM_MANUAL_SCORE", "90")
+    with pytest.raises(ConfigError, match="MINIMUM_EXACT_SCORE.*MINIMUM_MANUAL_SCORE"):
+        _load(Config)
+
+
+def test_boundary_values_are_accepted(monkeypatch):
+    for name, value in {"PORT": "65535", "MINIMUM_EXACT_SCORE": "100", "MINIMUM_MANUAL_SCORE": "0",
+                        "ENTRY_CACHE_TTL_SECONDS": "0", "LOG_LEVEL": "warn"}.items():
+        monkeypatch.setenv(name, value)
+    config = _load(Config)
+    assert config["PORT"] == 65535
+    assert config["LOG_LEVEL"] == "WARN"
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("true", True), ("1", True), ("YES", True), ("on", True), ("y", True), ("t", True),
+    ("false", False), ("0", False), ("No", False), ("off", False), ("n", False), ("f", False), ("", False),
+])
+def test_boolean_env_values(monkeypatch, raw, expected):
+    monkeypatch.setenv("DEBUG", raw)
+    assert _load(Config)["DEBUG"] is expected
+
+
+@pytest.mark.parametrize("name", ["PROVIDER_IDENTIFIER", "PROVIDER_TITLE", "PROVIDER_USER_AGENT_NAME"])
+def test_provider_identity_cannot_be_set_by_env(monkeypatch, caplog, name):
+    monkeypatch.setenv(name, "tv.plex.agents.custom.other" if name == "PROVIDER_IDENTIFIER" else "Other")
+    config = _load(Config)
+    assert config[name] == getattr(Config, name)
+    assert name in caplog.text
+
+
+def test_unreadable_dotenv_is_a_warning_not_a_crash(monkeypatch, caplog):
+    import importlib
+
+    import app.helper.config_base as config_base
+
+    def boom(*args, **kwargs):
+        raise PermissionError(13, "Permission denied", ".env")
+
+    monkeypatch.setattr("dotenv.load_dotenv", boom)
+    with caplog.at_level(logging.WARNING):
+        importlib.reload(config_base)
+    assert "Couldn't read the .env file" in caplog.text
+    monkeypatch.undo()
+    importlib.reload(config_base)

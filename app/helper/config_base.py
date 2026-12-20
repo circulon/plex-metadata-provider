@@ -18,8 +18,16 @@ and gunicorn.conf.py):
 2. Environment variables (and a local ``.env``): any setting defined on the
    config class can be overridden by an env var of the same name, converted
    to the default's type (bool: 1/true/yes/on; list: comma-separated).
+   Exceptions, which can only be set in the Config class (an env var of that
+   name is ignored with a warning): ``ENABLE_<CATEGORY>_SOURCES`` (the
+   developer's choice of which media types the provider supports) and the
+   provider identity (``PROVIDER_IDENTIFIER``, ``PROVIDER_TITLE``,
+   ``PROVIDER_USER_AGENT_NAME``; changing them would break existing Plex
+   registrations). ``<CATEGORY>_SOURCES`` (which sources, in what search
+   order) is an end-user preference and can be overridden.
    Skipped when ``TESTING`` is true, so tests never depend on a local .env.
-   An unparseable value stops startup (ConfigError).
+   An unparseable or out-of-range value stops startup (ConfigError) - see
+   ``validate_settings()``.
 3. Derived settings (can't be set in a Config class or by env var):
    - ``PROVIDER_VERSION``: ``project.version`` in pyproject.toml.
    - ``PROVIDER_USER_AGENT``: ``<PROVIDER_USER_AGENT_NAME>/<major>.<minor>``
@@ -42,9 +50,12 @@ from dotenv import load_dotenv
 
 from app.helper.constants import SOURCE_TYPES, SourceType
 
-load_dotenv()
-
 logger = logging.getLogger(__name__)
+
+try:
+    load_dotenv()
+except OSError as exc:  # e.g. a mounted .env the app user can't read
+    logger.warning("Couldn't read the .env file (%s) - using the environment only.", exc)
 
 
 class ConfigError(RuntimeError):
@@ -161,10 +172,19 @@ def load_config(
     if not config.get("TESTING"):
         _apply_env_overrides(config, settings)
     validate_identifier(config["PROVIDER_IDENTIFIER"])
-    config["LOG_LEVEL"] = str(config.get("LOG_LEVEL", "INFO")).upper()
+    config["LOG_LEVEL"] = str(config.get("LOG_LEVEL", "INFO")).strip().upper()
+    validate_settings(config)
     config["PROVIDER_VERSION"] = project_version()
     config["PROVIDER_USER_AGENT"] = f"{config['PROVIDER_USER_AGENT_NAME']}/{short_version(config['PROVIDER_VERSION'])}"
     config["SOURCE_CATEGORIES"] = source_categories(config)
+    if not config.get("TESTING"):
+        for category, category_settings in config["SOURCE_CATEGORIES"].items():
+            key = f"{category.upper()}_SOURCES"
+            if not category_settings.enabled and key in os.environ:
+                logger.warning(
+                    "%s is set but the %s category isn't supported by this provider - ignoring it.",
+                    key, category,
+                )
 
 
 IDENTIFIER_PREFIX = "tv.plex.agents.custom."
@@ -208,10 +228,80 @@ def source_categories(config: dict[str, Any]) -> dict[SourceType, SourceCategory
     }
 
 
+def _is_category_switch(key: str) -> bool:
+    return key.startswith("ENABLE_") and key.endswith("_SOURCES")
+
+
+#: Settings only the developer may change (in the Config class); an env var of
+#: the same name is ignored. Changing the identity would orphan every item
+#: already matched in Plex.
+DEVELOPER_ONLY_SETTINGS = ("PROVIDER_IDENTIFIER", "PROVIDER_TITLE", "PROVIDER_USER_AGENT_NAME")
+
+_TRUE_VALUES = ("1", "true", "yes", "on", "y", "t")
+_FALSE_VALUES = ("0", "false", "no", "off", "n", "f", "")
+
+_VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "WARN", "ERROR", "CRITICAL", "FATAL")
+
+#: (setting, minimum, maximum) for integer settings; None = unbounded.
+_INT_RANGES: tuple[tuple[str, int | None, int | None], ...] = (
+    ("PORT", 1, 65535),
+    ("WORKERS", 1, None),
+    ("THREADS", 1, None),
+    ("MINIMUM_EXACT_SCORE", 0, 100),
+    ("MINIMUM_MANUAL_SCORE", 0, 100),
+    ("DEFAULT_PAGE_SIZE", 1, None),
+    ("ENTRY_CACHE_MAX_SIZE", 1, None),
+    ("SEARCH_CACHE_MAX_SIZE", 1, None),
+    ("ENTRY_CACHE_TTL_SECONDS", 0, None),
+    ("SEARCH_CACHE_TTL_SECONDS", 0, None),
+)
+
+
+def validate_settings(config: dict[str, Any]) -> None:
+    """Rejects values that would break or silently disable the provider,
+    naming the setting. Runs on the final values (Config class plus env)."""
+    for key, low, high in _INT_RANGES:
+        value = config.get(key)
+        if value is None:
+            continue
+        if (low is not None and value < low) or (high is not None and value > high):
+            bounds = f"{low} to {high}" if low is not None and high is not None else f"at least {low}"
+            raise ConfigError(f"{key}={value!r} is out of range - it must be {bounds}.")
+
+    for key, value in config.items():
+        is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if key.endswith("_TIMEOUT") and is_number and value <= 0:
+            raise ConfigError(f"{key}={value!r} is out of range - it must be greater than 0 (seconds).")
+
+    if config["LOG_LEVEL"] not in _VALID_LOG_LEVELS:
+        raise ConfigError(
+            f"LOG_LEVEL={config['LOG_LEVEL']!r} is not a log level - use one of "
+            f"{', '.join(_VALID_LOG_LEVELS)}."
+        )
+
+    exact, manual = config.get("MINIMUM_EXACT_SCORE"), config.get("MINIMUM_MANUAL_SCORE")
+    if exact is not None and manual is not None and exact < manual:
+        raise ConfigError(
+            f"MINIMUM_EXACT_SCORE ({exact}) must not be lower than MINIMUM_MANUAL_SCORE ({manual}): "
+            "an automatic match would be accepted for titles the Fix Match list hides."
+        )
+
+
 def _apply_env_overrides(config: dict[str, Any], settings: dict[str, Any]) -> None:
     for key, default in settings.items():
         raw = os.environ.get(key)
         if raw is None:
+            continue
+        if _is_category_switch(key):
+            logger.warning(
+                "Ignoring env var %s: which media types are supported is set by the "
+                "provider, not the environment.", key,
+            )
+            continue
+        if key in DEVELOPER_ONLY_SETTINGS:
+            logger.warning(
+                "Ignoring env var %s: the provider's identity is set by the provider, not the environment.", key,
+            )
             continue
         try:
             config[key] = _coerce(raw, default)
@@ -221,7 +311,12 @@ def _apply_env_overrides(config: dict[str, Any], settings: dict[str, Any]) -> No
 
 def _coerce(raw: str, default: Any) -> Any:
     if isinstance(default, bool):
-        return raw.strip().lower() in ("1", "true", "yes", "on")
+        value = raw.strip().lower()
+        if value in _TRUE_VALUES:
+            return True
+        if value in _FALSE_VALUES:
+            return False
+        raise ValueError("expected true or false (1/0, yes/no, on/off, y/n, t/f)")
     if isinstance(default, int):
         return int(raw)
     if isinstance(default, float):

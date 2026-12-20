@@ -2,10 +2,14 @@
 Integration tests for the example movie/show sources, using respx to mock
 their upstream APIs.
 """
+import importlib
+
 import httpx
+import pytest
 import respx
 
 from app import create_app
+from app.client.base import SourceUnavailableError
 from app.helper.config import TestConfig
 from app.helper.constants import URL_PREFIX_MATCHES, URL_PREFIX_METADATA
 
@@ -121,3 +125,29 @@ def test_enabling_music_advertises_it_with_a_warning(caplog):
     types = {t["type"] for t in app.test_client().get("/").get_json()["MediaProvider"]["Types"]}
     assert types == {1, 2, 8}
     assert "doesn't document support" in caplog.text
+
+
+# ----------------------------------------------------------------------
+# get_entry: only a real "not found" is None; outages raise
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("category", "module_name", "base_url", "path"),
+    [
+        ("movie", "example_movie", "https://ghibliapi.vercel.app", "/films/x"),
+        ("show", "example_show", "https://api.tvmaze.com", "/shows/x"),
+        ("artist", "example_artist", "https://musicbrainz.org/ws/2", "/artist/x"),
+    ],
+)
+def test_get_entry_404_is_none_but_outage_raises(category, module_name, base_url, path):
+    module = importlib.import_module(f"app.client.source.{category}.{module_name}")
+    source = getattr(module, "".join(part.title() for part in module_name.split("_")))()
+    with respx.mock(base_url=base_url, assert_all_called=False) as router:
+        route = router.get(url__regex=rf"{path}.*")
+        route.respond(404)
+        assert source.get_entry("x") is None
+        route.respond(503)
+        with pytest.raises(SourceUnavailableError):
+            source.get_entry("x")
+        route.mock(side_effect=httpx.ConnectTimeout("slow"))
+        with pytest.raises(SourceUnavailableError):
+            source.get_entry("x")

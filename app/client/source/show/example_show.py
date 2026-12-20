@@ -30,6 +30,11 @@ class ExampleShowError(SourceUnavailableError):
     """Raised when TVMaze can't be reached or returns bad data."""
 
 
+class ExampleShowNotFoundError(ExampleShowError):
+    """The upstream says the item doesn't exist. Only this (not an outage)
+    is turned into "not found" by get_entry()."""
+
+
 @dataclass
 class ExampleShowConfig:
     base_url: str = "https://api.tvmaze.com"
@@ -67,7 +72,7 @@ class ExampleShow:
         """GET /shows/{id}, translated to SourceMetadata, or None if not found."""
         try:
             show = self._get(f"/shows/{rating_key}")
-        except ExampleShowError:
+        except ExampleShowNotFoundError:
             return None
         if not isinstance(show, dict) or "id" not in show:
             return None
@@ -90,7 +95,7 @@ class ExampleShow:
             raise ExampleShowError(f"Failed to reach TVMaze at {url}: {exc}") from exc
 
         if resp.status_code == 404:
-            raise ExampleShowError(f"{url} returned 404")
+            raise ExampleShowNotFoundError(f"{url} returned {resp.status_code}")
 
         try:
             resp.raise_for_status()

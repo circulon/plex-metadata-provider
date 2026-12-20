@@ -26,7 +26,7 @@ class _InFlight:
 
 class TTLCache(Generic[K, V]):
     def __init__(self, maxsize: int = 2000, ttl_seconds: float = 300):
-        self.maxsize = maxsize
+        self.maxsize = max(0, maxsize)
         self.ttl_seconds = ttl_seconds
         self._lock = threading.Lock()
         self._data: OrderedDict[K, tuple[float, V]] = OrderedDict()
@@ -75,11 +75,17 @@ class TTLCache(Generic[K, V]):
             flight.value = value
             return value
         finally:
-            with self._lock:
-                if flight.error is None:
-                    self._store(key, flight.value)
-                self._in_flight.pop(key, None)
-            flight.done.set()
+            # Always release waiters and the in-flight slot, even if storing
+            # fails - otherwise later calls for this key would block forever.
+            try:
+                with self._lock:
+                    try:
+                        if flight.error is None:
+                            self._store(key, flight.value)
+                    finally:
+                        self._in_flight.pop(key, None)
+            finally:
+                flight.done.set()
 
     def __len__(self) -> int:
         with self._lock:
@@ -100,5 +106,5 @@ class TTLCache(Generic[K, V]):
     def _store(self, key: K, value: V) -> None:
         self._data[key] = (time.monotonic(), value)
         self._data.move_to_end(key)
-        while len(self._data) > self.maxsize:
+        while self._data and len(self._data) > self.maxsize:
             self._data.popitem(last=False)
