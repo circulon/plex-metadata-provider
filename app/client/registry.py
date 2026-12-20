@@ -14,14 +14,18 @@ Adding a new source
        plain field becomes a setting named ``TMDB_LITE_<FIELD>`` (e.g.
        ``TMDB_LITE_TIMEOUT``), overridable in app/helper/config.py or by
        env var. A ``user_agent`` field is filled from PROVIDER_USER_AGENT.
-2. Add "tmdb_lite" to that category's <CATEGORY>_SOURCES setting (in
-   app/helper/config.py, or the env var of the same name) and make sure
-   ENABLE_<CATEGORY>_SOURCES is true.
+2. Add "tmdb_lite" to that category's <CATEGORY>_SOURCES setting in
+   app/helper/config.py (end users can override it with the env var of the
+   same name) and make sure ENABLE_<CATEGORY>_SOURCES is true there - that
+   switch can't be set by env var.
 
 _discover_source_classes() scans each category's package at import time and
 builds its name -> class mapping; nothing here needs manual editing when
 sources are added or removed. A module that doesn't follow the naming
-convention is logged and skipped. A name in an enabled category's
+convention, or fails to import, is logged and skipped (a ConfigError only if an
+enabled category lists it). Source names must be unique across categories
+(ConfigError at import); a name listed twice in one <CATEGORY>_SOURCES is used
+once, with a warning. A name in an enabled category's
 <CATEGORY>_SOURCES that doesn't match a discovered module, or an enabled
 category with no sources, stops the app at startup (ConfigError).
 
@@ -62,10 +66,17 @@ class _DiscoveredSource:
     config_cls: type | None  # None if the source takes no configuration.
 
 
+# Modules that failed to import: (category, module name) -> the error. They are
+# skipped at discovery so one broken source can't stop unrelated categories,
+# and reported as a ConfigError only if an enabled category lists them.
+_BROKEN_SOURCES: dict[tuple[str, str], str] = {}
+
+
 def _discover_source_classes(category: SourceType) -> dict[str, _DiscoveredSource]:
     """Scans app/client/source/<category>/ for source modules, keyed by
     filename. Skips (with a warning) any module that doesn't follow the
-    naming convention described in this module's docstring."""
+    naming convention described in this module's docstring, or that fails
+    to import."""
     try:
         package = importlib.import_module(f"app.client.source.{category}")
     except ImportError:
@@ -78,7 +89,15 @@ def _discover_source_classes(category: SourceType) -> dict[str, _DiscoveredSourc
         if module_name.startswith("_"):
             continue
 
-        module = importlib.import_module(f"app.client.source.{category}.{module_name}")
+        try:
+            module = importlib.import_module(f"app.client.source.{category}.{module_name}")
+        except Exception as exc:  # noqa: BLE001 - any failure in a source module
+            _BROKEN_SOURCES[(category, module_name)] = f"{type(exc).__name__}: {exc}"
+            logger.error(
+                "app/client/source/%s/%s.py failed to import (%s: %s) - skipping it.",
+                category, module_name, type(exc).__name__, exc, exc_info=True,
+            )
+            continue
         class_name = _snake_to_pascal(module_name)
         cls = getattr(module, class_name, None)
         if cls is None:
@@ -115,6 +134,24 @@ def _discover_source_classes(category: SourceType) -> dict[str, _DiscoveredSourc
 _SOURCE_CLASSES: dict[SourceType, dict[str, _DiscoveredSource]] = {
     category: _discover_source_classes(category) for category in SOURCE_TYPES
 }
+
+
+def _check_unique_names(classes: dict[SourceType, dict[str, _DiscoveredSource]]) -> None:
+    """A source name is the module filename, and also keys its
+    ``<SOURCE>_<FIELD>`` settings, so it must be unique across categories."""
+    seen: dict[str, str] = {}
+    for category, sources in classes.items():
+        for name in sources:
+            if name in seen:
+                raise ConfigError(
+                    f"Source name {name!r} exists in both app/client/source/{seen[name]}/ and "
+                    f"app/client/source/{category}/. Source names must be unique across categories - "
+                    f"rename one (e.g. {name}_{category})."
+                )
+            seen[name] = category
+
+
+_check_unique_names(_SOURCE_CLASSES)
 
 
 def _source_setting_key(source_name: str, field_name: str) -> str:
@@ -202,7 +239,20 @@ def build_enabled_clients(
             f"or disable the category. Available {category} sources: "
             f"{', '.join(sorted(known)) or '(none)'}."
         )
-    unknown = [name for name in settings.sources if name not in known]
+    sources = list(dict.fromkeys(settings.sources))
+    if len(sources) != len(settings.sources):
+        logger.warning(
+            "%s_SOURCES lists a source more than once (%s) - using each once, in first-listed order.",
+            key, ", ".join(settings.sources),
+        )
+    broken = [name for name in sources if (category, name) in _BROKEN_SOURCES]
+    if broken:
+        raise ConfigError(
+            f"{key}_SOURCES names source(s) that failed to import: "
+            + "; ".join(f"{name} ({_BROKEN_SOURCES[(category, name)]})" for name in broken)
+            + f" (see app/client/source/{category}/)."
+        )
+    unknown = [name for name in sources if name not in known]
     if unknown:
         raise ConfigError(
             f"{key}_SOURCES names unknown source(s): {', '.join(unknown)}. "
@@ -210,12 +260,21 @@ def build_enabled_clients(
             f"(see app/client/source/{category}/)."
         )
 
-    return [
-        CachingSourceClient(
-            _build_source(config, name, known[name]), search_cache, entry_cache, search_floor=search_floor
+    clients = []
+    for name in sources:
+        try:
+            source = _build_source(config, name, known[name])
+        except Exception as exc:  # noqa: BLE001 - any failure constructing a source
+            raise ConfigError(
+                f"Couldn't build {category} source {name!r} ({type(exc).__name__}: {exc}) - "
+                f"check its settings or remove it from {key}_SOURCES."
+            ) from exc
+        clients.append(
+            CachingSourceClient(
+                source, search_cache, entry_cache, search_floor=search_floor, category=str(category)
+            )
         )
-        for name in settings.sources
-    ]
+    return clients
 
 
 def build_all_enabled_clients(config: Mapping[str, Any]) -> dict[SourceType, list[SourceClient]]:

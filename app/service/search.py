@@ -14,6 +14,7 @@ import logging
 from typing import TypeVar
 
 from app.client.base import SourceClient, SourceMetadata, SourceUnavailableError
+from app.helper.mapper import Mapper
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ class SearchService:
         has it."""
         return self._first_hit(
             f"get_entry({rating_key!r})",
-            lambda client: client.get_entry(rating_key),
+            lambda client: self._usable(client, client.get_entry(rating_key)),
         )
 
     def get_children(self, rating_key: str, episode_order: str | None = None) -> list[SourceMetadata] | None:
@@ -40,8 +41,25 @@ class SearchService:
         empty list: "found, but no children")."""
         return self._first_hit(
             f"get_children({rating_key!r})",
-            lambda client: client.get_children(rating_key, episode_order=episode_order),
+            lambda client: self._usable_children(client, client.get_children(rating_key, episode_order=episode_order)),
         )
+
+    @staticmethod
+    def _usable(client: SourceClient, entry: SourceMetadata | None) -> SourceMetadata | None:
+        """``entry``, or None (with a log) if its id can't be used as a ratingKey."""
+        if entry is not None and not Mapper.is_valid_rating_key(entry.upstream_id):
+            logger.error(
+                "Source %r returned an entry with an invalid id %r - ignoring it.", client.name, entry.upstream_id
+            )
+            return None
+        return entry
+
+    @staticmethod
+    def _usable_children(client: SourceClient, children: list[SourceMetadata] | None) -> list[SourceMetadata] | None:
+        if children is None:
+            return None
+        usable = [child for child in children if SearchService._usable(client, child) is not None]
+        return usable
 
     def _first_hit(self, what: str, call: Callable[[SourceClient], T | None]) -> T | None:
         """Tries each client in order and returns the first non-None result.
@@ -56,6 +74,12 @@ class SearchService:
             except SourceUnavailableError as exc:
                 pending_error = exc
                 logger.info("%s errored via source %r (%s) - trying next source", what, client.name, exc)
+                continue
+            except Exception as exc:  # noqa: BLE001 - a buggy source must not break the others
+                logger.exception(
+                    "%s raised an unexpected error in source %r - treating it as unavailable", what, client.name
+                )
+                pending_error = SourceUnavailableError(f"{client.name} failed unexpectedly: {exc}")
                 continue
             if result is not None:
                 return result

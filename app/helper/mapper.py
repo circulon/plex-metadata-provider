@@ -185,6 +185,11 @@ class Mapper:
         return f"{base}/children" if metadata_type in TYPES_WITH_CHILDREN else base
 
     @staticmethod
+    def is_valid_rating_key(rating_key: object) -> bool:
+        """Whether ``rating_key`` (an upstream id) can be used in a ratingKey/GUID."""
+        return bool(_RATING_KEY_RE.match(str(rating_key) if rating_key is not None else ""))
+
+    @staticmethod
     def construct_guid(scheme: str, metadata_type: str, rating_key: str) -> str:
         """Format: ``{scheme}://{metadataType}/{ratingKey}``."""
         valid_rating_key = bool(_RATING_KEY_RE.match(rating_key or ""))

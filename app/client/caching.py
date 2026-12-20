@@ -27,6 +27,7 @@ class CachingSourceClient:
         entry_cache: TTLCache,
         children_cache: TTLCache | None = None,
         search_floor: int | None = None,
+        category: str = "",
     ):
         """``search_floor``: the lowest ``ignore_score`` any caller uses
         (normally ``min(MINIMUM_EXACT_SCORE, MINIMUM_MANUAL_SCORE)``). The
@@ -41,6 +42,8 @@ class CachingSourceClient:
         # dedicated cache.
         self._children_cache = children_cache if children_cache is not None else entry_cache
         self._search_floor = search_floor
+        # Part of every cache key: the caches are shared across categories.
+        self._category = category
 
     @property
     def name(self) -> str:
@@ -76,10 +79,10 @@ class CachingSourceClient:
 
     # ------------------------------------------------------------------
     def _search_key(self, query: str, ignore_score: int, skip: int, genre: str | None) -> str:
-        return f"{self.name}\0search\0{query}\0{ignore_score}\0{skip}\0{genre}"
+        return f"{self._category}\0{self.name}\0search\0{query}\0{ignore_score}\0{skip}\0{genre}"
 
     def _entry_key(self, rating_key: str) -> str:
-        return f"{self.name}\0entry\0{rating_key}"
+        return f"{self._category}\0{self.name}\0entry\0{rating_key}"
 
     def _children_key(self, rating_key: str, episode_order: str | None) -> str:
-        return f"{self.name}\0children\0{rating_key}\0{episode_order}"
+        return f"{self._category}\0{self.name}\0children\0{rating_key}\0{episode_order}"

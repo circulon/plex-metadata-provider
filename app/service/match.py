@@ -204,14 +204,18 @@ class MatchService:
             is_last = index == len(clients) - 1
             try:
                 results = client.search(query, ignore_score=ignore_threshold)
-            except SourceUnavailableError:
+            except Exception as exc:  # noqa: BLE001 - one buggy source must not break the others
+                if not isinstance(exc, SourceUnavailableError):
+                    logger.exception("%s raised an unexpected error searching for %r", client.name, title)
+                    exc = SourceUnavailableError(f"{client.name} failed unexpectedly: {exc}")
                 if is_last:
-                    raise
+                    raise exc
                 logger.error(
                     "%s search failed for %r - trying next source", client.name, title, exc_info=True
                 )
                 continue
 
+            results = self._clean_results(client.name, results)
             if not include_adult:
                 results = [entry for entry in results if not entry.is_adult]
             scored = self._score_candidates(results, title, ignore_threshold)
@@ -225,6 +229,26 @@ class MatchService:
             )
 
         return []
+
+    @staticmethod
+    def _clean_results(source_name: str, results: list[SourceMetadata]) -> list[SourceMetadata]:
+        """Drops results whose id can't be used as a ratingKey, and repeats of an
+        id already seen (which would otherwise make an automatic match look ambiguous)."""
+        seen: set[str] = set()
+        cleaned: list[SourceMetadata] = []
+        for entry in results:
+            key = str(entry.upstream_id) if entry.upstream_id is not None else ""
+            if not Mapper.is_valid_rating_key(key):
+                logger.error(
+                    "%s returned a result with an invalid id %r (%r) - skipping it", source_name, key, entry.title
+                )
+                continue
+            if key in seen:
+                logger.warning("%s returned id %r more than once - ignoring the repeat", source_name, key)
+                continue
+            seen.add(key)
+            cleaned.append(entry)
+        return cleaned
 
     def _score_candidates(
         self,
